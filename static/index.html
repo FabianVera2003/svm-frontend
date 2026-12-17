@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SVM con Gurobi · Visualizador interactivo</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="container">
+    <p class="kicker">Tarea 1 · Optimización con Gurobi</p>
+    <h1>Support Vector Machine</h1>
+    <p class="lead">
+      Encuentra el hiperplano que separa dos grupos de puntos maximizando el margen.
+      El cálculo lo hace un problema de optimización cuadrática resuelto con <code>gurobipy</code>.
+    </p>
+    <nav class="tabs">
+      <a href="#simulador">Simulador</a>
+      <a href="#modelo">Modelo matemático</a>
+      <a href="#codigo">Código</a>
+    </nav>
+  </div>
+</header>
+
+<main class="container">
+
+  <section id="simulador">
+    <div class="panel-grid">
+
+      <div class="card">
+        <div class="plot-toolbar">
+          <div class="seg" role="radiogroup" aria-label="Modo">
+            <label><input type="radio" name="mode" value="hard" checked><span>Hard margin · SVM_Hard (b)</span></label>
+            <label><input type="radio" name="mode" value="soft"><span>Soft margin · SVM_Soft (d)</span></label>
+          </div>
+          <span class="counts" id="counts"></span>
+        </div>
+
+        <div class="plot-wrap" id="plotWrap">
+          <canvas id="plot" width="640" height="640"></canvas>
+          <div id="tooltip" class="tooltip hidden"></div>
+        </div>
+
+        <div class="legend">
+          <span><i class="dot g1"></i>Grupo 1 (y = −1)</span>
+          <span><i class="dot g2"></i>Grupo 2 (y = +1)</span>
+          <span><i class="dot sv"></i>Vector de soporte</span>
+          <span><i class="dot slack"></i>Holgura ξ &gt; 0</span>
+          <span><i class="dot err">✕</i>Mal clasificado</span>
+        </div>
+        <p class="hint">Clic izquierdo: agrega un punto del grupo elegido. Clic derecho: elimina el punto más cercano. Pasa el mouse sobre un punto para ver su margen y su holgura.</p>
+      </div>
+
+      <aside class="side">
+        <div class="card">
+          <h2>Datos</h2>
+          <div class="field">
+            <span class="label">Agregar puntos al</span>
+            <div class="seg">
+              <label><input type="radio" name="addLabel" value="-1" checked><span>Grupo 1 (azul)</span></label>
+              <label><input type="radio" name="addLabel" value="1"><span>Grupo 2 (rojo)</span></label>
+            </div>
+          </div>
+          <div class="field">
+            <span class="label">Generar con los generadores del lab</span>
+            <div class="btn-row">
+              <button class="gen" data-kind="separated">Separable</button>
+              <button class="gen" data-kind="mixed">Mezclado</button>
+            </div>
+          </div>
+          <div class="field two">
+            <label>
+              <span class="label">Puntos por grupo: <b id="nVal">23</b></span>
+              <input type="range" id="n" min="3" max="60" value="23">
+            </label>
+            <label>
+              <span class="label">Semilla</span>
+              <input type="number" id="seed" value="42" min="0">
+            </label>
+          </div>
+          <div class="btn-row">
+            <button id="clear" class="ghost">Limpiar</button>
+            <button id="solve" class="primary">Resolver</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Parámetros y capas visuales</h2>
+          <div class="field" id="cField">
+            <span class="label">Peso de las holguras C: <b id="cVal">1.00</b></span>
+            <input type="range" id="C" min="0.05" max="10" step="0.05" value="1">
+            <p class="muted small">Solo aplica en soft margin. Con C = 1 el objetivo es exactamente ‖w‖² + Σξᵢ, como en <code>SVM_Soft</code> del lab.</p>
+          </div>
+          <div class="checks">
+            <label><input type="checkbox" id="showRegions" checked> Regiones de decisión</label>
+            <label><input type="checkbox" id="showMargins" checked> Márgenes (wᵀx + b = ±1)</label>
+            <label><input type="checkbox" id="showSV" checked> Vectores de soporte</label>
+            <label><input type="checkbox" id="showSlack" checked> Holguras ξ</label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Resultado</h2>
+          <span id="statusPill" class="pill">Esperando datos</span>
+          <p id="statusMsg" class="muted small"></p>
+          <dl>
+            <dt>Hiperplano</dt><dd id="eq">–</dd>
+            <dt>w</dt><dd id="wVal">–</dd>
+            <dt>b</dt><dd id="bVal">–</dd>
+            <dt>Margen 2/‖w‖</dt><dd id="marginVal">–</dd>
+            <dt>Valor objetivo</dt><dd id="objVal">–</dd>
+            <dt>Vectores de soporte</dt><dd id="svVal">–</dd>
+            <dt>Mal clasificados</dt><dd id="errVal">–</dd>
+            <dt>Σ ξᵢ</dt><dd id="xiVal">–</dd>
+          </dl>
+        </div>
+      </aside>
+
+    </div>
+  </section>
+
+  <section id="modelo">
+    <h2 class="section-title">Modelo matemático</h2>
+    <p class="muted">La idea: entre todos los hiperplanos que separan los dos grupos, elegir el que deja el margen más ancho. Un margen ancho significa que un punto nuevo tiene menos chance de caer del lado equivocado.</p>
+
+    <div class="model-grid">
+      <div class="card">
+        <h3>a) y b) Hard margin: los grupos son separables</h3>
+        <p>Variables: <code>w ∈ ℝ²</code> (normal del hiperplano) y <code>b ∈ ℝ</code> (sin cota inferior).</p>
+        <div class="formula">
+          \[ \min_{w,\,b}\;\; w^\top w = \lVert w\rVert^2 \]
+          \[ \text{s.a.}\quad y_i\,(w^\top x_i + b) \ge 1, \qquad i = 1,\dots,N \]
+        </div>
+        <ul>
+          <li><b>Restricciones:</b> cada punto debe quedar de su lado y fuera de la franja (−1, 1). Con <code>y_i = ±1</code>, la expresión <code>y_i(wᵀx_i + b)</code> es positiva si el punto está bien clasificado.</li>
+          <li><b>Por qué ‖w‖²:</b> la distancia de <code>x</code> al hiperplano es <code>|wᵀx + b| / ‖w‖</code>. Los puntos más cercanos cumplen <code>|wᵀx + b| = 1</code>, así que el margen total es <code>2 / ‖w‖</code>. Maximizar el margen equivale a minimizar <code>‖w‖²</code>.</li>
+          <li><b>Tipo de problema:</b> cuadrático convexo (QP). Gurobi lo resuelve con <code>model.optimize()</code>.</li>
+          <li><b>Limitación:</b> si ningún hiperplano separa los datos, el problema es infactible.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>c) y d) Soft margin: los grupos se mezclan</h3>
+        <p>Se agregan holguras <code>ξᵢ ≥ 0</code> que permiten violar la franja o incluso el lado correcto, con un costo.</p>
+        <div class="formula">
+          \[ \min_{w,\,b,\,\xi}\;\; \lVert w\rVert^2 + C\sum_{i=1}^{N}\xi_i \]
+          \[ \text{s.a.}\quad y_i\,(w^\top x_i + b) \ge 1 - \xi_i, \qquad \xi_i \ge 0 \]
+        </div>
+        <table>
+          <thead><tr><th>Valor de ξᵢ</th><th>Interpretación</th></tr></thead>
+          <tbody>
+            <tr><td>ξᵢ = 0</td><td>Bien clasificado y fuera de la franja.</td></tr>
+            <tr><td>0 &lt; ξᵢ &lt; 1</td><td>Bien clasificado, pero dentro de la franja.</td></tr>
+            <tr><td>ξᵢ ≥ 1</td><td>Mal clasificado (queda del lado equivocado).</td></tr>
+          </tbody>
+        </table>
+        <ul>
+          <li><b>Compromiso:</b> <code>‖w‖²</code> busca margen ancho; <code>Σξᵢ</code> penaliza errores. <code>C</code> controla el balance. C grande castiga errores y se parece al hard margin; C chico tolera más errores a cambio de un margen más ancho.</li>
+          <li><b>En el código:</b> el lab usa el peso implícito <code>C = 1</code>.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:20px">
+      <h3>Del modelo al código</h3>
+      <table>
+        <thead><tr><th>Concepto matemático</th><th>Línea en gurobipy</th></tr></thead>
+        <tbody>
+          <tr><td><code>w ∈ ℝᵈ</code></td><td><code>w = model.addMVar(shape=dimension)</code></td></tr>
+          <tr><td><code>b ∈ ℝ</code></td><td><code>b = model.addVar(lb=-np.inf)</code></td></tr>
+          <tr><td><code>ξᵢ ≥ 0</code> (solo soft)</td><td><code>xi = model.addMVar(shape=numeroPuntos, lb=0)</code></td></tr>
+          <tr><td>Función objetivo</td><td><code>model.setObjective(w @ w)</code> &nbsp;|&nbsp; <code>model.setObjective(w @ w + C * xi.sum())</code></td></tr>
+          <tr><td>Restricción <code>yᵢ(wᵀxᵢ + b) ≥ 1 (− ξᵢ)</code></td><td><code>model.addConstr(Y[i] * (X[i] @ w + b) &gt;= 1)</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="codigo">
+    <h2 class="section-title">Código</h2>
+    <p class="muted">El backend (<code>server.py</code>) llama a las mismas funciones del notebook (<code>svm.py</code>). El frontend solo envía los puntos y recibe <code>w</code>, <code>b</code> y los valores de <code>ξ</code>.</p>
+<pre><code>POST /api/solve
+{ "points": [{"x": 0.3, "y": -1.2, "label": -1}, ...],
+  "mode": "hard" | "soft",
+  "C": 1.0 }
+
+→ { "status": "optimal", "w": [...], "b": ..., "margin": ...,
+    "f": [y_i(w·x_i + b)], "xi": [max(0, 1 - f_i)], "support": [...] }</code></pre>
+  </section>
+
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
